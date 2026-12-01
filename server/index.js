@@ -1377,7 +1377,7 @@ app.post('/api/chat-search', async (req, res) => {
 
 請分析買家的需求，並「只」回傳一個純 JSON 物件（不要有任何 \`\`\`json 標記或多餘文字），格式如下：
 {
-  "keyword": "提取最核心的商品關鍵字（例如：耳機、後背包、多益），若買家沒指定具體物品就留空字串 \"\"",
+  "keyword": "提取最核心的具體商品關鍵字 (例如：耳機、後背包、多益、恐龍書)。若買家只提到大分類（如：書、二手書、參考書、衣服、玩具），請填到 category 並將 keyword 留空字串 \"\"",
   "category": "若符合以下分類請選一個，不符合或沒提到就留空字串 \"\"：electronics, furniture, fashion, sports, books, toys, idol, other",
   "maxPrice": 數字或 null（例如買家說 500 元以下就填 500，沒提到就填 null）,
   "minPrice": 數字或 null（沒提到就填 null）,
@@ -1454,22 +1454,23 @@ app.post('/api/chat-search', async (req, res) => {
 
         // 4. 保底推薦機制：如果完全符合的是 0 筆，自動放寬條件避免冷場
         if (matched.length === 0) {
-            // 先試著只用分類或預算找類似商品
+            // 先試著只用「同分類」找類似商品（忽略大小寫）
             let fallback = allAvailable.filter(p => {
-                if (criteria.category && p.category === criteria.category) return true;
-                if (criteria.maxPrice !== null && p.price <= criteria.maxPrice) return true;
+                if (criteria.category && p.category.toLowerCase() === criteria.category.toLowerCase()) return true;
                 return false;
             });
 
-            // 如果還是沒有，就直接推薦最新上架的 3 件好物
-            if (fallback.length === 0) {
-                fallback = allAvailable;
+            if (fallback.length > 0) {
+                // 有找到同分類商品（例如：狀況不符但都是書）
+                matched = fallback.slice(0, 4);
+                finalReply = "目前沒有完全符合條件（如新舊狀況或預算）的款式，不過幫您找到同類型的商品參考看看！";
+            } else {
+                // 連同分類都沒有，才退回推薦最新上架的 3 件人氣好物
+                matched = allAvailable.slice(0, 3);
+                finalReply = matched.length > 0
+                    ? "目前沒有完全符合條件的商品，不過先推薦幾件人氣好物給您參考看看！"
+                    : "目前賣場還沒有上架中的商品喔，歡迎之後再來逛逛！";
             }
-
-            matched = fallback.slice(0, 3);
-            finalReply = matched.length > 0
-                ? "目前沒有完全符合條件的商品，不過先推薦幾件人氣好物給您參考看看！"
-                : "目前賣場還沒有上架中的商品喔，歡迎之後再來逛逛！";
         } else {
             // 最多回傳 4 件最符合的商品，對話框版面最剛好
             matched = matched.slice(0, 4);
