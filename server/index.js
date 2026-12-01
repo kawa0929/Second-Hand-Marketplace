@@ -1407,6 +1407,66 @@ app.post('/api/chat-search', async (req, res) => {
             criteria.keyword = message.trim();
         }
 
+        // 隨機洗牌函式（Fisher-Yates Shuffle）
+        const shuffleArray = (arr) => {
+            const copy = [...arr];
+            for (let i = copy.length - 1; i > 0; i--) {
+                const j = Math.floor(Math.random() * (i + 1));
+                [copy[i], copy[j]] = [copy[j], copy[i]];
+            }
+            return copy;
+        };
+
+        // 分類中英文相容對照表（確保不管資料庫存中文或英文都比對得到）
+        const CATEGORY_MAP = {
+            books: ['books', 'book', '書籍', '書', '參考書', '二手書', '書籍雜誌', '文具書籍'],
+            electronics: ['electronics', '3c', '電子產品', '3c家電', '耳機', '手機'],
+            furniture: ['furniture', '家具', '居家', '生活用品'],
+            fashion: ['fashion', '服飾', '衣服', '穿搭', '配件'],
+            sports: ['sports', '運動', '健身'],
+            toys: ['toys', '玩具', '公仔', '玩偶'],
+            idol: ['idol', '偶像', '周邊', '追星'],
+            other: ['other', '其他']
+        };
+
+        // 商品狀況中英文相容對照表
+        const CONDITION_MAP = {
+            'new': ['new', '全新'],
+            'like-new': ['like-new', '近全新'],
+            'excellent': ['excellent', '極佳'],
+            'good': ['good', '良好'],
+            'fair': ['fair', '尚可', '普通']
+        };
+
+        // 輔助判斷：商品是否屬於 AI 解析出的分類
+        const isSameCategory = (product, targetCategory) => {
+            if (!targetCategory) return true;
+            const target = targetCategory.toLowerCase();
+            const pCat = (product.category || '').toLowerCase();
+            const aliases = CATEGORY_MAP[target] || [target];
+
+            // 1. 先比對資料庫的 category 欄位
+            if (aliases.some(alias => pCat.includes(alias))) return true;
+
+            // 2. 如果是找書，額外檢查標題/標籤有沒有書相關字眼（防止當初上架分類選成「其他」）
+            if (target === 'books') {
+                const textToSearch = `${product.title} ${product.tags.join(' ')}`.toLowerCase();
+                if (['書', '多益', '課本', '原理', '小說', '漫畫', '參考書', '講義', '教材'].some(w => textToSearch.includes(w))) {
+                    return true;
+                }
+            }
+            return false;
+        };
+
+        // 輔助判斷：商品狀況是否符合
+        const isSameCondition = (productCondition, targetCondition) => {
+            if (!targetCondition) return true;
+            const target = targetCondition.toLowerCase();
+            const pCond = (productCondition || '').toLowerCase();
+            const aliases = CONDITION_MAP[target] || [target];
+            return aliases.some(alias => pCond === alias);
+        };
+
         // 2. 從 Firestore 撈出所有「上架中且有庫存」的商品
         const snapshot = await db.collection('products').get();
         let allAvailable = snapshot.docs
@@ -1429,15 +1489,12 @@ app.post('/api/chat-search', async (req, res) => {
             })
             .filter(p => p.status === '上架中' && p.stock > 0);
 
-        // 依最新上架排序
-        allAvailable.sort((a, b) => b.createdAt - a.createdAt);
-
         // 3. 依照 AI 解析出的條件過濾商品
         let matched = allAvailable.filter(p => {
-            if (criteria.category && p.category !== criteria.category) return false;
+            if (criteria.category && !isSameCategory(p, criteria.category)) return false;
             if (criteria.maxPrice !== null && p.price > criteria.maxPrice) return false;
             if (criteria.minPrice !== null && p.price < criteria.minPrice) return false;
-            if (criteria.condition && p.condition !== criteria.condition) return false;
+            if (criteria.condition && !isSameCondition(p.condition, criteria.condition)) return false;
             if (criteria.verifiedOnly && !p.verifiedBadge) return false;
 
             if (criteria.keyword) {
@@ -1452,28 +1509,25 @@ app.post('/api/chat-search', async (req, res) => {
 
         let finalReply = criteria.replyText;
 
-        // 4. 保底推薦機制：如果完全符合的是 0 筆，自動放寬條件避免冷場
+        // 4. 保底推薦機制 + 隨機抽取
         if (matched.length === 0) {
-            // 先試著只用「同分類」找類似商品（忽略大小寫）
-            let fallback = allAvailable.filter(p => {
-                if (criteria.category && p.category.toLowerCase() === criteria.category.toLowerCase()) return true;
-                return false;
-            });
+            // 先試著只用「同分類」找類似商品（忽略新舊狀況與價格）
+            let fallback = allAvailable.filter(p => criteria.category && isSameCategory(p, criteria.category));
 
             if (fallback.length > 0) {
-                // 有找到同分類商品（例如：狀況不符但都是書）
-                matched = fallback.slice(0, 4);
+                // 有找到同分類商品（例如：沒「良好」的書，但有其他狀況的書）-> 隨機抽最多 4 件
+                matched = shuffleArray(fallback).slice(0, 4);
                 finalReply = "目前沒有完全符合條件（如新舊狀況或預算）的款式，不過幫您找到同類型的商品參考看看！";
             } else {
-                // 連同分類都沒有，才退回推薦最新上架的 3 件人氣好物
-                matched = allAvailable.slice(0, 3);
+                // 連同分類都沒有，才退回從全站隨機推薦 3 件好物
+                matched = shuffleArray(allAvailable).slice(0, 3);
                 finalReply = matched.length > 0
-                    ? "目前沒有完全符合條件的商品，不過先推薦幾件人氣好物給您參考看看！"
+                    ? "目前沒有完全符合條件的商品，不過先隨機推薦幾件人氣好物給您參考看看！"
                     : "目前賣場還沒有上架中的商品喔，歡迎之後再來逛逛！";
             }
         } else {
-            // 最多回傳 4 件最符合的商品，對話框版面最剛好
-            matched = matched.slice(0, 4);
+            // 有符合條件的商品 -> 隨機抽最多 4 件
+            matched = shuffleArray(matched).slice(0, 4);
         }
 
         res.status(200).json({
@@ -1487,6 +1541,7 @@ app.post('/api/chat-search', async (req, res) => {
                 condition: p.condition,
                 verifiedBadge: p.verifiedBadge
             }))
+        
         });
 
     } catch (error) {
