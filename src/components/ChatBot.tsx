@@ -21,6 +21,7 @@ interface Message {
 const API_BASE_URL =
     (import.meta as any).env?.VITE_API_URL ||
     ((import.meta as any).env?.DEV ? 'http://localhost:3001' : '');
+
 // 預設的 3 個快速引導按鈕（Demo 時最穩！）
 const QUICK_PROMPTS = [
     '我想找 500 元以下的好物',
@@ -28,7 +29,11 @@ const QUICK_PROMPTS = [
     '我想找狀況良好的二手書或參考書',
 ];
 
-export const ChatBot: React.FC = () => {
+interface ChatBotProps {
+    onNavigate?: (page: string, productId?: string) => void;
+}
+
+export const ChatBot: React.FC<ChatBotProps> = ({ onNavigate }) => {
     const [isOpen, setIsOpen] = useState(false);
     const [input, setInput] = useState('');
     const [isLoading, setIsLoading] = useState(false);
@@ -99,6 +104,14 @@ export const ChatBot: React.FC = () => {
         }
     };
 
+    const handleProductClick = (productId: string) => {
+        setIsOpen(false);
+        if (onNavigate) {
+            // ⚠️ 如果 App.tsx 裡商品頁面的名稱是 'product' 而非 'product-detail'，改這裡即可
+            onNavigate('product-detail', productId);
+        }
+    };
+
     return (
         <div className="fixed bottom-6 right-6 z-50 flex flex-col items-end">
             {/* 展開後的聊天視窗 */}
@@ -144,11 +157,11 @@ export const ChatBot: React.FC = () => {
                                 {msg.products && msg.products.length > 0 && (
                                     <div className="mt-2 w-full space-y-2">
                                         {msg.products.map((product) => (
-                                            <a
+                                            <button
                                                 key={product.id}
-                                                // 👉 如果你們商品詳情頁網址不是 /product/xxx，改這裡即可
-                                                href={`/product/${product.id}`}
-                                                className="flex items-center gap-3 p-2 bg-white rounded-xl border border-gray-200 hover:border-blue-400 hover:shadow-md transition"
+                                                type="button"
+                                                onClick={() => handleProductClick(product.id)}
+                                                className="w-full text-left flex items-center gap-3 p-2 bg-white rounded-xl border border-gray-200 hover:border-blue-400 hover:shadow-md transition cursor-pointer"
                                             >
                                                 <img
                                                     src={product.image || 'https://via.placeholder.com/64?text=No+Image'}
@@ -171,7 +184,7 @@ export const ChatBot: React.FC = () => {
                                                         )}
                                                     </div>
                                                 </div>
-                                            </a>
+                                            </button>
                                         ))}
                                     </div>
                                 )}

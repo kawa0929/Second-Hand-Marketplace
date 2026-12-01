@@ -290,7 +290,7 @@ export default function App() {
       {/* 🌟 記得在這裡把 main 關閉 */}
 
       <Toaster />
-      <ChatBot/>
+      <ChatBot onNavigate={handleNavigate} />
     </div>
   );
 }
