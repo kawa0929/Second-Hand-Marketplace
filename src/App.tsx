@@ -22,6 +22,8 @@ import { CheckoutPage } from "./components/CheckoutPage";
 import { OrderDetailPage } from "./components/OrderDetailPage";
 import { SellerDashboardPage } from "./components/SellerDashboardPage";
 import { toast } from "sonner";
+import ChatBot from './components/ChatBot';
+
 
 // 定義頁面型別
 type PageType = 'home' | 'login' | 'register' | 'products' | 'product-detail' | 'post' | 'profile' | 'chat' | 'edit-profile' | 'transactions' | 'ai-camera' | 'ai-processing' | 'ai-confirmation' | 'forgot-password' | 'edit-product' | 'seller-profile' | 'cart' | 'checkout' | 'order-detail' | 'dashboard';
@@ -288,6 +290,7 @@ export default function App() {
       {/* 🌟 記得在這裡把 main 關閉 */}
 
       <Toaster />
+      <ChatBot/>
     </div>
   );
 }

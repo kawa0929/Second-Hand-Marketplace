@@ -1359,6 +1359,146 @@ app.listen(PORT, () => {
     console.log(`🚀 伺服器運行在 http://localhost:${PORT}`);
 });
 */
+
+// ── 🌟 27. AI 購物小幫手對話搜尋 API ──
+app.post('/api/chat-search', async (req, res) => {
+    try {
+        const { message } = req.body;
+        if (!message || !message.trim()) {
+            return res.status(400).json({ success: false, message: '請輸入想找的商品需求' });
+        }
+
+        // 1. 請 Gemini 解析買家的一句話，轉成結構化搜尋條件
+        const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
+        const chatModel = genAI.getGenerativeModel({ model: "gemini-flash-latest" });
+
+        const prompt = `你是二手拍賣平台「物遇 WUYU」的親切購物小幫手。
+買家說：「${message}」
+
+請分析買家的需求，並「只」回傳一個純 JSON 物件（不要有任何 \`\`\`json 標記或多餘文字），格式如下：
+{
+  "keyword": "提取最核心的商品關鍵字（例如：耳機、後背包、多益），若買家沒指定具體物品就留空字串 \"\"",
+  "category": "若符合以下分類請選一個，不符合或沒提到就留空字串 \"\"：electronics, furniture, fashion, sports, books, toys, idol, other",
+  "maxPrice": 數字或 null（例如買家說 500 元以下就填 500，沒提到就填 null）,
+  "minPrice": 數字或 null（沒提到就填 null）,
+  "condition": "若買家提到新舊程度請選一個，沒提到就留空字串 \"\"：new, like-new, excellent, good, fair",
+  "verifiedOnly": true 或 false（若買家提到「實拍」、「認證」、「安全」、「防詐」就設為 true，否則 false）,
+  "replyText": "用親切簡短的繁體中文回覆買家（30字內），說明正為他挑選什麼商品"
+}`;
+
+        const aiResult = await chatModel.generateContent(prompt);
+        let text = aiResult.response.text().trim();
+        text = text.replace(/```json/g, '').replace(/```/g, '').trim();
+
+        let criteria = {
+            keyword: "",
+            category: "",
+            maxPrice: null,
+            minPrice: null,
+            condition: "",
+            verifiedOnly: false,
+            replyText: "沒問題！幫您挑選了以下商品："
+        };
+
+        try {
+            criteria = { ...criteria, ...JSON.parse(text) };
+        } catch (parseErr) {
+            console.error("⚠️ AI 回傳 JSON 解析失敗，改用原句搜尋:", text);
+            criteria.keyword = message.trim();
+        }
+
+        // 2. 從 Firestore 撈出所有「上架中且有庫存」的商品
+        const snapshot = await db.collection('products').get();
+        let allAvailable = snapshot.docs
+            .map(doc => {
+                const data = doc.data();
+                return {
+                    id: doc.id,
+                    title: data.title || "",
+                    description: data.description || "",
+                    category: data.category || "",
+                    condition: data.condition || "",
+                    price: Number(data.price) || 0,
+                    stock: data.stock !== undefined ? Number(data.stock) : 1,
+                    status: data.status || '上架中',
+                    verifiedBadge: Boolean(data.verifiedBadge),
+                    tags: Array.isArray(data.tags) ? data.tags : [],
+                    image: data.images && data.images.length > 0 ? data.images[0] : "",
+                    createdAt: data.createdAt?.seconds || 0
+                };
+            })
+            .filter(p => p.status === '上架中' && p.stock > 0);
+
+        // 依最新上架排序
+        allAvailable.sort((a, b) => b.createdAt - a.createdAt);
+
+        // 3. 依照 AI 解析出的條件過濾商品
+        let matched = allAvailable.filter(p => {
+            if (criteria.category && p.category !== criteria.category) return false;
+            if (criteria.maxPrice !== null && p.price > criteria.maxPrice) return false;
+            if (criteria.minPrice !== null && p.price < criteria.minPrice) return false;
+            if (criteria.condition && p.condition !== criteria.condition) return false;
+            if (criteria.verifiedOnly && !p.verifiedBadge) return false;
+
+            if (criteria.keyword) {
+                const kw = criteria.keyword.toLowerCase();
+                const inTitle = p.title.toLowerCase().includes(kw);
+                const inDesc = p.description.toLowerCase().includes(kw);
+                const inTags = p.tags.some(tag => String(tag).toLowerCase().includes(kw));
+                if (!inTitle && !inDesc && !inTags) return false;
+            }
+            return true;
+        });
+
+        let finalReply = criteria.replyText;
+
+        // 4. 保底推薦機制：如果完全符合的是 0 筆，自動放寬條件避免冷場
+        if (matched.length === 0) {
+            // 先試著只用分類或預算找類似商品
+            let fallback = allAvailable.filter(p => {
+                if (criteria.category && p.category === criteria.category) return true;
+                if (criteria.maxPrice !== null && p.price <= criteria.maxPrice) return true;
+                return false;
+            });
+
+            // 如果還是沒有，就直接推薦最新上架的 3 件好物
+            if (fallback.length === 0) {
+                fallback = allAvailable;
+            }
+
+            matched = fallback.slice(0, 3);
+            finalReply = matched.length > 0
+                ? "目前沒有完全符合條件的商品，不過先推薦幾件人氣好物給您參考看看！"
+                : "目前賣場還沒有上架中的商品喔，歡迎之後再來逛逛！";
+        } else {
+            // 最多回傳 4 件最符合的商品，對話框版面最剛好
+            matched = matched.slice(0, 4);
+        }
+
+        res.status(200).json({
+            success: true,
+            reply: finalReply,
+            products: matched.map(p => ({
+                id: p.id,
+                title: p.title,
+                price: p.price,
+                image: p.image,
+                condition: p.condition,
+                verifiedBadge: p.verifiedBadge
+            }))
+        });
+
+    } catch (error) {
+        console.error('❌ AI 購物小幫手搜尋失敗:', error);
+        res.status(500).json({
+            success: false,
+            reply: '小幫手目前有點忙碌，請稍後再試一次，或直接使用上方搜尋欄喔！',
+            products: []
+        });
+    }
+});
+
+
 // ✅ 加上這段，當你直接打開後端網址時就會看到成功訊息
 app.get('/', (req, res) => {
     res.send('✅ 二手拍賣 API 伺服器成功上線運行中！');
