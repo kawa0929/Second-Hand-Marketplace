@@ -1370,8 +1370,10 @@ app.post('/api/chat-search', async (req, res) => {
 
         // 1. 請 Gemini 解析買家的一句話，轉成結構化搜尋條件
         const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
-        const chatModel = genAI.getGenerativeModel({ model: "gemini-flash-latest" });
-
+        const chatModel = genAI.getGenerativeModel({
+            model: "gemini-flash-latest",
+            generationConfig: { responseMimeType: "application/json" }
+        });
         const prompt = `你是二手拍賣平台「物遇 WUYU」的親切購物小幫手。
 買家說：「${message}」
 
@@ -1403,8 +1405,7 @@ app.post('/api/chat-search', async (req, res) => {
         try {
             criteria = { ...criteria, ...JSON.parse(text) };
         } catch (parseErr) {
-            console.error("⚠️ AI 回傳 JSON 解析失敗，改用原句搜尋:", text);
-            criteria.keyword = message.trim();
+            console.error("⚠️ AI 回傳 JSON 解析失敗:", text);
         }
 
         // 隨機洗牌函式（Fisher-Yates Shuffle）
@@ -1437,6 +1438,26 @@ app.post('/api/chat-search', async (req, res) => {
             'good': ['good', '良好'],
             'fair': ['fair', '尚可', '普通']
         };
+
+        // 直接從買家原句偵測分類（防止 AI 漏填或填成 other）
+        const detectCategoryFromMessage = (msg) => {
+            const lower = msg.toLowerCase();
+            if (lower.includes('書包')) return '';
+            for (const [catKey, keywords] of Object.entries(CATEGORY_MAP)) {
+                if (catKey === 'other') continue;
+                if (keywords.some(kw => lower.includes(kw))) return catKey;
+            }
+            return '';
+        };
+
+        const detectedCat = detectCategoryFromMessage(message);
+        const targetCategory = detectedCat || (criteria.category && criteria.category !== 'other' ? criteria.category : '');
+
+        // 把「二手書、參考書」這類泛稱從 keyword 清掉，避免拿去比對書名時把書濾掉
+        let cleanKeyword = (criteria.keyword || '')
+            .replace(/(二手書|參考書|書籍|課本|講義|教材|小說|漫畫|衣服|服飾|玩具|家具|商品|好物|或|的)/g, '')
+            .trim();
+        if (cleanKeyword === '書') cleanKeyword = '';
 
         // 輔助判斷：商品是否屬於 AI 解析出的分類
         const isSameCategory = (product, targetCategory) => {
@@ -1490,15 +1511,16 @@ app.post('/api/chat-search', async (req, res) => {
             .filter(p => p.status === '上架中' && p.stock > 0);
 
         // 3. 依照 AI 解析出的條件過濾商品
+        // 3. 依照 AI 解析出的條件過濾商品
         let matched = allAvailable.filter(p => {
-            if (criteria.category && !isSameCategory(p, criteria.category)) return false;
+            if (targetCategory && !isSameCategory(p, targetCategory)) return false; // ⬅️ 改這行
             if (criteria.maxPrice !== null && p.price > criteria.maxPrice) return false;
             if (criteria.minPrice !== null && p.price < criteria.minPrice) return false;
             if (criteria.condition && !isSameCondition(p.condition, criteria.condition)) return false;
             if (criteria.verifiedOnly && !p.verifiedBadge) return false;
 
-            if (criteria.keyword) {
-                const kw = criteria.keyword.toLowerCase();
+            if (cleanKeyword) { // ⬅️ 改這行
+                const kw = cleanKeyword.toLowerCase(); // ⬅️ 改這行
                 const inTitle = p.title.toLowerCase().includes(kw);
                 const inDesc = p.description.toLowerCase().includes(kw);
                 const inTags = p.tags.some(tag => String(tag).toLowerCase().includes(kw));
@@ -1511,8 +1533,7 @@ app.post('/api/chat-search', async (req, res) => {
 
         // 4. 保底推薦機制 + 隨機抽取
         if (matched.length === 0) {
-            // 先試著只用「同分類」找類似商品（忽略新舊狀況與價格）
-            let fallback = allAvailable.filter(p => criteria.category && isSameCategory(p, criteria.category));
+            let fallback = allAvailable.filter(p => targetCategory && isSameCategory(p, targetCategory)); // ⬅️ 改這行
 
             if (fallback.length > 0) {
                 // 有找到同分類商品（例如：沒「良好」的書，但有其他狀況的書）-> 隨機抽最多 4 件
