@@ -18,8 +18,9 @@ interface Message {
 }
 
 // 👉 如果你們專案有設定後端網址的環境變數，會自動讀取；沒有的話預設連本機 3001
-const API_BASE_URL = (import.meta as any).env?.VITE_API_URL || 'http://localhost:3001';
-
+const API_BASE_URL =
+    (import.meta as any).env?.VITE_API_URL ||
+    ((import.meta as any).env?.DEV ? 'http://localhost:3001' : '');
 // 預設的 3 個快速引導按鈕（Demo 時最穩！）
 const QUICK_PROMPTS = [
     '我想找 500 元以下的好物',
