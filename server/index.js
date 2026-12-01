@@ -1493,6 +1493,10 @@ app.post('/api/chat-search', async (req, res) => {
         let allAvailable = snapshot.docs
             .map(doc => {
                 const data = doc.data();
+                // 防止 stock 是 null、空字串 "" 或 NaN 時被誤判成 0
+                const parsedStock = (data.stock === undefined || data.stock === null || data.stock === '')
+                    ? 1
+                    : Number(data.stock);
                 return {
                     id: doc.id,
                     title: data.title || "",
@@ -1500,17 +1504,18 @@ app.post('/api/chat-search', async (req, res) => {
                     category: data.category || "",
                     condition: data.condition || "",
                     price: Number(data.price) || 0,
-                    stock: data.stock !== undefined ? Number(data.stock) : 1,
-                    status: data.status || '上架中',
+                    stock: Number.isNaN(parsedStock) ? 1 : parsedStock,
+                    status: String(data.status || '上架中').trim(),
                     verifiedBadge: Boolean(data.verifiedBadge),
                     tags: Array.isArray(data.tags) ? data.tags : [],
                     image: data.images && data.images.length > 0 ? data.images[0] : "",
                     createdAt: data.createdAt?.seconds || 0
                 };
             })
-            .filter(p => p.status === '上架中' && p.stock > 0);
+            // 改為只排除「已售出 / 已下架」，避免英文或不同寫法的狀態被誤刪
+            .filter(p => !['已售出', '已下架', 'sold', 'inactive'].includes(p.status.toLowerCase()) && p.stock > 0);
 
-        // 3. 依照 AI 解析出的條件過濾商品
+        
         // 3. 依照 AI 解析出的條件過濾商品
         let matched = allAvailable.filter(p => {
             if (targetCategory && !isSameCategory(p, targetCategory)) return false; // ⬅️ 改這行
@@ -1561,8 +1566,21 @@ app.post('/api/chat-search', async (req, res) => {
                 image: p.image,
                 condition: p.condition,
                 verifiedBadge: p.verifiedBadge
-            }))
-        
+            })),
+            // 測試用：確認後端到底撈到哪些書、分類跟狀態是什麼
+            debug: {
+                targetCategory,
+                criteria,
+                totalInDb: snapshot.docs.length,
+                availableCount: allAvailable.length,
+                allItems: allAvailable.map(p => ({
+                    title: p.title,
+                    category: p.category,
+                    condition: p.condition,
+                    status: p.status,
+                    stock: p.stock
+                }))
+            }
         });
 
     } catch (error) {
